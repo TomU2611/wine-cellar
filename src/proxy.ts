@@ -1,7 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { isAllowedEmail } from "@/lib/allowed-emails";
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Allow public health check and auth callback
@@ -40,10 +41,7 @@ export async function middleware(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const allowedEmail = process.env.ALLOWED_USER_EMAIL?.toLowerCase().trim();
-  const isAuthorized =
-    Boolean(user?.email) &&
-    (!allowedEmail || user!.email!.toLowerCase() === allowedEmail);
+  const isAuthorized = isAllowedEmail(user?.email);
 
   if (pathname === "/login") {
     if (isAuthorized) {

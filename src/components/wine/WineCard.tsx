@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Minus,
+  Pencil,
   Plus,
   Star,
   Thermometer,
@@ -26,10 +27,18 @@ const STYLE_COLORS: Record<string, string> = {
 interface WineCardProps {
   wine: Wine;
   onQuantityChange: (wine: Wine, delta: number) => Promise<void>;
-  onDelete: (wine: Wine) => Promise<void>;
+  onOpenBottle: (wine: Wine) => void;
+  onEdit: (wine: Wine) => void;
+  onDelete: (wine: Wine) => void;
 }
 
-export function WineCard({ wine, onQuantityChange, onDelete }: WineCardProps) {
+export function WineCard({
+  wine,
+  onQuantityChange,
+  onOpenBottle,
+  onEdit,
+  onDelete,
+}: WineCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [updating, setUpdating] = useState(false);
 
@@ -126,7 +135,7 @@ export function WineCard({ wine, onQuantityChange, onDelete }: WineCardProps) {
               <button
                 onClick={() => adjustQty(-1)}
                 disabled={updating || wine.quantity === 0}
-                aria-label="Decrease quantity"
+                aria-label="Correct count: one fewer"
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-stone-900 text-stone-300 active:bg-stone-800 disabled:opacity-30"
               >
                 <Minus className="h-3.5 w-3.5" />
@@ -137,7 +146,7 @@ export function WineCard({ wine, onQuantityChange, onDelete }: WineCardProps) {
               <button
                 onClick={() => adjustQty(1)}
                 disabled={updating}
-                aria-label="Increase quantity"
+                aria-label="Correct count: one more"
                 className="flex h-7 w-7 items-center justify-center rounded-lg bg-stone-900 text-stone-300 active:bg-stone-800 disabled:opacity-30"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -147,20 +156,32 @@ export function WineCard({ wine, onQuantityChange, onDelete }: WineCardProps) {
         </div>
       </div>
 
-      {/* Expand Toggle */}
-      <button
-        onClick={() => setExpanded((v) => !v)}
-        className="flex w-full items-center justify-between border-t border-stone-800/80 bg-stone-950/40 px-3.5 py-2 text-xs text-stone-400 active:bg-stone-800/40"
-      >
-        <span className="truncate">
-          {wine.grapes.length > 0 ? wine.grapes.join(" · ") : "Tasting notes & details"}
-        </span>
-        {expanded ? (
-          <ChevronUp className="h-4 w-4 shrink-0" />
-        ) : (
-          <ChevronDown className="h-4 w-4 shrink-0" />
+      {/* Expand Toggle + Open Bottle */}
+      <div className="flex border-t border-stone-800/80 bg-stone-950/40 text-xs">
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center justify-between gap-2 px-3.5 py-2.5 text-stone-400 active:bg-stone-800/40"
+        >
+          <span className="truncate">
+            {wine.grapes.length > 0 ? wine.grapes.join(" · ") : "Tasting notes & details"}
+          </span>
+          {expanded ? (
+            <ChevronUp className="h-4 w-4 shrink-0" />
+          ) : (
+            <ChevronDown className="h-4 w-4 shrink-0" />
+          )}
+        </button>
+        {wine.quantity > 0 && (
+          <button
+            onClick={() => onOpenBottle(wine)}
+            className="flex shrink-0 items-center gap-1.5 border-l border-stone-800/80 px-3.5 py-2.5 font-semibold text-rose-300 active:bg-stone-800/40"
+          >
+            <WineIcon className="h-3.5 w-3.5" />
+            Open bottle
+          </button>
         )}
-      </button>
+      </div>
 
       {/* Expanded Tasting Profile */}
       {expanded && (
@@ -199,22 +220,31 @@ export function WineCard({ wine, onQuantityChange, onDelete }: WineCardProps) {
             </div>
           )}
 
-          {wine.personal_notes && (
+          {(wine.personal_notes || wine.personal_rating) && (
             <div className="rounded-xl border border-rose-900/40 bg-rose-950/20 p-2.5 text-rose-200">
               <span className="font-semibold">
-                Your Note {wine.personal_rating ? `(${wine.personal_rating}/5★)` : ""}:{" "}
+                {wine.personal_rating
+                  ? `Your rating: ${wine.personal_rating}/5★ `
+                  : "Your note: "}
               </span>
               {wine.personal_notes}
             </div>
           )}
 
-          <div className="pt-1 flex justify-end">
+          <div className="pt-1 flex justify-between">
+            <button
+              onClick={() => onEdit(wine)}
+              className="inline-flex items-center gap-1 py-1 font-semibold text-stone-200"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Edit
+            </button>
             <button
               onClick={() => onDelete(wine)}
-              className="inline-flex items-center gap-1 text-rose-400/80 hover:text-rose-300"
+              className="inline-flex items-center gap-1 py-1 text-rose-400/80 hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Remove bottle
+              Delete
             </button>
           </div>
         </div>

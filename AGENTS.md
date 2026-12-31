@@ -1,3 +1,14 @@
+# Wine Cellar: rules for AI assistants
+
+Mobile-first web app for a personal wine cellar with an AI sommelier. Next.js, Supabase and Gemini, hosted on Vercel. See `README.md` for the folder map and `docs/architecture.md` for the details.
+
+1. **Invited Users Only:** Access is limited to the comma-separated emails in `ALLOWED_USER_EMAIL` via `src/proxy.ts` (a missing value lets nobody in). Each user has a separate cellar, enforced by Postgres RLS policies.
+2. **Client Image Compression:** Always compress camera/gallery photos via `src/lib/photos/compress.ts` (max 1024px, JPEG ~150KB) before sending to `/api/scan` or uploading to Supabase Storage.
+3. **Full-Cellar Sommelier Context:** Collection size is 10–60 bottles. `/api/sommelier` fetches all rows `WHERE quantity > 0` and passes the serialized shelf directly to Gemini (no vector DB/RAG).
+4. **Language:** UI, tasting cards, and sommelier outputs are strictly English, even when scanning Hebrew wine labels or Israeli online store copy.
+5. **Vercel Free Tier:** Render Supabase Storage CDN image URLs using standard `<img>` tags rather than `next/image` to avoid Vercel Image Optimization quotas.
+6. **Gemini Calls:** Always go through `generateJson` in `src/lib/gemini.ts`, which adds time limits and backup models. Don't use the Google Search tool, because it needs a paid tier.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

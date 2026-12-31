@@ -8,7 +8,7 @@ interface SommelierDrawerProps {
   open: boolean;
   wines: Wine[];
   onClose: () => void;
-  onOpenBottle: (wine: Wine) => Promise<void>;
+  onOpenBottle: (wine: Wine) => void;
 }
 
 const QUICK_PROMPTS = [
@@ -179,7 +179,7 @@ export function SommelierDrawer({
                       onClick={() => onOpenBottle(bottle)}
                       className="w-full rounded-xl bg-rose-700/90 py-2.5 text-xs font-bold text-white active:scale-[0.99]"
                     >
-                      Open This Bottle (-1 Stock)
+                      Open This Bottle
                     </button>
                   )}
                 </div>

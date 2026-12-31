@@ -13,7 +13,7 @@ export default async function HomePage() {
     redirect("/login");
   }
 
-  const { data: wines } = await supabase
+  const { data: wines, error } = await supabase
     .from("wines")
     .select("*")
     .eq("user_id", user.id)
@@ -23,6 +23,7 @@ export default async function HomePage() {
     <CellarDashboard
       initialWines={(wines as Wine[]) || []}
       userId={user.id}
+      loadFailed={Boolean(error)}
     />
   );
 }

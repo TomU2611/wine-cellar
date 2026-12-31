@@ -10,26 +10,37 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import type { Wine } from "@/types/wine";
-import { AddWineModal } from "./AddWineModal";
+import { removeBottlePhoto } from "@/lib/photos/storage";
+import { DeleteWineDialog } from "./wine/DeleteWineDialog";
+import { OpenBottleDialog } from "./wine/OpenBottleDialog";
 import { SommelierDrawer } from "./SommelierDrawer";
-import { WineCard } from "./WineCard";
+import { WineCard } from "./wine/WineCard";
+import { WineFormModal } from "./wine/WineFormModal";
 
 interface CellarDashboardProps {
   initialWines: Wine[];
   userId: string;
+  loadFailed: boolean;
 }
 
-const FILTER_TABS = ["All", "Red", "White", "Rosé", "Sparkling", "Orange", "Empty"];
+const FILTER_TABS = ["All", "Red", "White", "Rosé", "Sparkling", "Orange", "Dessert", "Empty"];
 
 export function CellarDashboard({
   initialWines,
   userId,
+  loadFailed,
 }: CellarDashboardProps) {
   const [wines, setWines] = useState<Wine[]>(initialWines);
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("All");
   const [addOpen, setAddOpen] = useState(false);
   const [sommelierOpen, setSommelierOpen] = useState(false);
+  const [editing, setEditing] = useState<Wine | null>(null);
+  const [opening, setOpening] = useState<Wine | null>(null);
+  const [deleting, setDeleting] = useState<Wine | null>(null);
+  const [error, setError] = useState<string | null>(
+    loadFailed ? "Couldn't load your cellar. Refresh the page to try again." : null
+  );
 
   const stats = useMemo(() => {
     const inStock = wines.filter((w) => w.quantity > 0);
@@ -62,39 +73,73 @@ export function CellarDashboard({
     });
   }, [wines, activeTab, search]);
 
-  const handleQuantityChange = async (wine: Wine, delta: number) => {
-    const nextQty = Math.max(0, wine.quantity + delta);
-    const supabase = createClient();
-
-    const { error } = await supabase
-      .from("wines")
-      .update({ quantity: nextQty })
-      .eq("id", wine.id);
-
-    if (error) return;
-
-    if (delta < 0) {
-      await supabase.from("tasting_logs").insert({
-        user_id: userId,
-        wine_id: wine.id,
-        rating: wine.personal_rating,
-        notes: "Opened bottle",
-      });
-    }
-
+  const replaceWine = (updated: Wine) =>
     setWines((prev) =>
-      prev.map((item) =>
-        item.id === wine.id ? { ...item, quantity: nextQty } : item
-      )
+      prev.map((item) => (item.id === updated.id ? updated : item))
     );
+
+  // Corrects the count only. Drinking a bottle goes through handleOpenBottle.
+  const handleQuantityChange = async (wine: Wine, delta: number) => {
+    setError(null);
+    const { data, error: updateError } = await createClient()
+      .from("wines")
+      .update({ quantity: Math.max(0, wine.quantity + delta) })
+      .eq("id", wine.id)
+      .select("*")
+      .single();
+
+    if (updateError) {
+      setError("Couldn't update the count. Please try again.");
+      return;
+    }
+    replaceWine(data as Wine);
+  };
+
+  const handleOpenBottle = async (
+    wine: Wine,
+    rating: number | null,
+    notes: string
+  ) => {
+    setError(null);
+    const supabase = createClient();
+    const { data, error: updateError } = await supabase
+      .from("wines")
+      .update({
+        quantity: Math.max(0, wine.quantity - 1),
+        personal_rating: rating,
+        personal_notes: notes,
+      })
+      .eq("id", wine.id)
+      .select("*")
+      .single();
+    if (updateError) throw new Error("Couldn't save. Please try again.");
+
+    replaceWine(data as Wine);
+    setOpening(null);
+    setSommelierOpen(false);
+
+    const { error: logError } = await supabase
+      .from("tasting_logs")
+      .insert({ user_id: userId, wine_id: wine.id, rating, notes });
+    if (logError) {
+      setError(
+        "The bottle was opened, but it couldn't be added to your tasting history."
+      );
+    }
   };
 
   const handleDelete = async (wine: Wine) => {
+    setError(null);
     const supabase = createClient();
-    const { error } = await supabase.from("wines").delete().eq("id", wine.id);
-    if (!error) {
-      setWines((prev) => prev.filter((item) => item.id !== wine.id));
-    }
+    const { error: deleteError } = await supabase
+      .from("wines")
+      .delete()
+      .eq("id", wine.id);
+    if (deleteError) throw new Error("Couldn't delete. Please try again.");
+
+    setWines((prev) => prev.filter((item) => item.id !== wine.id));
+    setDeleting(null);
+    await removeBottlePhoto(supabase, wine.image_url);
   };
 
   const handleSignOut = async () => {
@@ -161,6 +206,14 @@ export function CellarDashboard({
 
       {/* Cellar List */}
       <main className="mx-auto max-w-lg p-4 space-y-3">
+        {error && (
+          <p
+            role="alert"
+            className="rounded-2xl border border-red-800/70 bg-red-950/40 p-3 text-xs text-red-200"
+          >
+            {error}
+          </p>
+        )}
         {filteredWines.length === 0 ? (
           <div className="rounded-3xl border border-dashed border-stone-800 p-10 text-center">
             <p className="text-sm font-medium text-stone-300">
@@ -176,7 +229,9 @@ export function CellarDashboard({
               key={wine.id}
               wine={wine}
               onQuantityChange={handleQuantityChange}
-              onDelete={handleDelete}
+              onOpenBottle={setOpening}
+              onEdit={setEditing}
+              onDelete={setDeleting}
             />
           ))
         )}
@@ -205,7 +260,7 @@ export function CellarDashboard({
 
       {/* Mounted only while open so every bottle starts with a blank form */}
       {addOpen && (
-        <AddWineModal
+        <WineFormModal
           userId={userId}
           onClose={() => setAddOpen(false)}
           onSaved={(newWine) => setWines((prev) => [newWine, ...prev])}
@@ -216,11 +271,33 @@ export function CellarDashboard({
         open={sommelierOpen}
         wines={wines}
         onClose={() => setSommelierOpen(false)}
-        onOpenBottle={async (bottle) => {
-          await handleQuantityChange(bottle, -1);
-          setSommelierOpen(false);
-        }}
+        onOpenBottle={setOpening}
       />
+
+      {editing && (
+        <WineFormModal
+          wine={editing}
+          userId={userId}
+          onClose={() => setEditing(null)}
+          onSaved={replaceWine}
+        />
+      )}
+
+      {opening && (
+        <OpenBottleDialog
+          wine={opening}
+          onClose={() => setOpening(null)}
+          onConfirm={(rating, notes) => handleOpenBottle(opening, rating, notes)}
+        />
+      )}
+
+      {deleting && (
+        <DeleteWineDialog
+          wine={deleting}
+          onClose={() => setDeleting(null)}
+          onConfirm={() => handleDelete(deleting)}
+        />
+      )}
     </div>
   );
 }

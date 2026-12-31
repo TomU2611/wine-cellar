@@ -1,22 +1,19 @@
-"use client";
-
-import { useState } from "react";
 import { Wine as WineIcon } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { GoogleLoginButton } from "./GoogleLoginButton";
 
-export default function LoginPage() {
-  const [loading, setLoading] = useState(false);
+const ERROR_MESSAGES: Record<string, string> = {
+  forbidden_email:
+    "This Google account hasn't been invited. Try another account, or ask the owner to add your email.",
+  auth_failed: "Sign-in didn't complete. Please try again.",
+};
 
-  const handleGoogleLogin = async () => {
-    setLoading(true);
-    const supabase = createClient();
-    await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      },
-    });
-  };
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[] }>;
+}) {
+  const { error } = await searchParams;
+  const message = typeof error === "string" ? ERROR_MESSAGES[error] : undefined;
 
   return (
     <main className="min-h-dvh bg-stone-950 text-stone-100 flex flex-col items-center justify-center p-6">
@@ -28,14 +25,15 @@ export default function LoginPage() {
         <p className="mt-2 text-sm text-stone-400">
           Personal cellar inventory &amp; AI sommelier.
         </p>
-
-        <button
-          onClick={handleGoogleLogin}
-          disabled={loading}
-          className="mt-8 w-full flex items-center justify-center gap-3 rounded-2xl bg-stone-100 px-5 py-3.5 text-sm font-semibold text-stone-950 transition active:scale-[0.98] disabled:opacity-60"
-        >
-          {loading ? "Redirecting to Google..." : "Continue with Google"}
-        </button>
+        {message && (
+          <p
+            role="alert"
+            className="mt-5 rounded-2xl border border-red-800/70 bg-red-950/40 p-3 text-xs text-red-200"
+          >
+            {message}
+          </p>
+        )}
+        <GoogleLoginButton />
       </div>
     </main>
   );

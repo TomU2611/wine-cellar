@@ -9,11 +9,15 @@ import {
     Sparkles,
     X,
 } from "lucide-react";
-import { compressImageFile } from "@/lib/image-compress";
+import { compressImageFile } from "@/lib/photos/compress";
+import { removeBottlePhoto, uploadBottlePhoto } from "@/lib/photos/storage";
 import { createClient } from "@/lib/supabase/client";
 import type { ScanResult, Wine, WineStyle } from "@/types/wine";
+import { StarRating } from "./StarRating";
 
-interface AddWineModalProps {
+interface WineFormModalProps {
+    /** The wine to edit. Leave out to add a new one. */
+    wine?: Wine;
     userId: string;
     onClose: () => void;
     onSaved: (wine: Wine) => void;
@@ -28,18 +32,27 @@ const STYLES: WineStyle[] = [
     "Dessert",
 ];
 
-export function AddWineModal({
+export function WineFormModal({
+    wine,
     userId,
     onClose,
     onSaved,
-}: AddWineModalProps) {
+}: WineFormModalProps) {
     const cameraInputRef = useRef<HTMLInputElement>(null);
     const galleryInputRef = useRef<HTMLInputElement>(null);
 
     const [mode, setMode] = useState<"photo" | "text">("photo");
     const [rawText, setRawText] = useState("");
     const [imageBlob, setImageBlob] = useState<Blob | null>(null);
-    const [imagePreview, setImagePreview] = useState<string | null>(null);
+    const [imagePreview, setImagePreview] = useState<string | null>(
+        wine?.image_url ?? null
+    );
+    const [personalRating, setPersonalRating] = useState(
+        wine?.personal_rating ?? null
+    );
+    const [personalNotes, setPersonalNotes] = useState(
+        wine?.personal_notes ?? ""
+    );
 
     const [scanning, setScanning] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -65,23 +78,23 @@ export function AddWineModal({
         palate: string;
         background: string;
     }>({
-        winery: "",
-        cuvee: "",
-        vintage: "",
-        style: "Red",
-        region: "",
-        country: "",
-        grapes: "",
-        abv: "",
-        price_paid_nis: "",
-        retail_price_nis: "",
-        vivino_rating: "",
-        quantity: "1",
-        serving_temp_c: "16-17",
-        aeration_minutes: "0",
-        aroma: "",
-        palate: "",
-        background: "",
+        winery: wine?.winery ?? "",
+        cuvee: wine?.cuvee ?? "",
+        vintage: wine?.vintage?.toString() ?? "",
+        style: wine?.style ?? "Red",
+        region: wine?.region ?? "",
+        country: wine?.country ?? "",
+        grapes: wine?.grapes.join(", ") ?? "",
+        abv: wine?.abv?.toString() ?? "",
+        price_paid_nis: wine?.price_paid_nis.toString() ?? "",
+        retail_price_nis: wine?.retail_price_nis?.toString() ?? "",
+        vivino_rating: wine?.vivino_rating?.toString() ?? "",
+        quantity: wine?.quantity.toString() ?? "1",
+        serving_temp_c: wine?.serving_temp_c ?? "16-17",
+        aeration_minutes: wine?.aeration_minutes.toString() ?? "0",
+        aroma: wine?.aroma.join(", ") ?? "",
+        palate: wine?.palate.join(", ") ?? "",
+        background: wine?.background ?? "",
     });
 
     const applyScanData = (data: ScanResult) => {
@@ -119,6 +132,9 @@ export function AddWineModal({
             setImageBlob(compressed.blob);
             setImagePreview(URL.createObjectURL(compressed.blob));
 
+            // When editing, a new photo must not overwrite the saved details.
+            if (wine) return;
+
             const res = await fetch("/api/scan", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -132,7 +148,7 @@ export function AddWineModal({
             if (!res.ok) throw new Error(json.error || "Scan failed");
             applyScanData(json.data);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to scan bottle");
+            setError(err instanceof Error ? err.message : wine ? "Could not read that photo" : "Failed to scan bottle");
         } finally {
             setScanning(false);
         }
@@ -170,25 +186,13 @@ export function AddWineModal({
         setSaving(true);
         setError(null);
 
+        const supabase = createClient();
+        let uploadedUrl: string | null = null;
+
         try {
-            const supabase = createClient();
-            let imageUrl: string | null = null;
 
             if (imageBlob) {
-                const filePath = `${userId}/${crypto.randomUUID()}.jpg`;
-                const { error: uploadErr } = await supabase.storage
-                    .from("bottle-photos")
-                    .upload(filePath, imageBlob, {
-                        contentType: "image/jpeg",
-                        upsert: false,
-                    });
-
-                if (uploadErr) throw uploadErr;
-
-                const { data: pubData } = supabase.storage
-                    .from("bottle-photos")
-                    .getPublicUrl(filePath);
-                imageUrl = pubData.publicUrl;
+                uploadedUrl = await uploadBottlePhoto(supabase, userId, imageBlob);
             }
 
             const payload = {
@@ -209,7 +213,7 @@ export function AddWineModal({
                     ? Number(form.retail_price_nis)
                     : null,
                 vivino_rating: form.vivino_rating ? Number(form.vivino_rating) : null,
-                quantity: Math.max(0, Number(form.quantity) || 1),
+                quantity: Math.max(0, Math.floor(Number(form.quantity) || 0)),
                 serving_temp_c: form.serving_temp_c.trim(),
                 aeration_minutes: Number(form.aeration_minutes) || 0,
                 aroma: form.aroma
@@ -221,20 +225,28 @@ export function AddWineModal({
                     .map((s) => s.trim())
                     .filter(Boolean),
                 background: form.background.trim(),
-                image_url: imageUrl,
+                image_url: uploadedUrl ?? wine?.image_url ?? null,
+                personal_rating: personalRating,
+                personal_notes: personalNotes.trim(),
             };
 
-            const { data: inserted, error: insertErr } = await supabase
-                .from("wines")
-                .insert(payload)
+            const query = wine
+                ? supabase.from("wines").update(payload).eq("id", wine.id)
+                : supabase.from("wines").insert(payload);
+            const { data: saved, error: saveErr } = await query
                 .select("*")
                 .single();
 
-            if (insertErr) throw insertErr;
+            if (saveErr) throw saveErr;
 
-            onSaved(inserted as Wine);
+            if (wine && uploadedUrl) {
+                await removeBottlePhoto(supabase, wine.image_url);
+            }
+
+            onSaved(saved as Wine);
             onClose();
         } catch (err) {
+            await removeBottlePhoto(supabase, uploadedUrl);
             setError(err instanceof Error ? err.message : "Failed to save bottle");
         } finally {
             setSaving(false);
@@ -245,7 +257,7 @@ export function AddWineModal({
         <div className="fixed inset-0 z-50 flex flex-col bg-stone-950/95 backdrop-blur-md">
             {/* Header */}
             <div className="flex items-center justify-between border-b border-stone-800 px-4 py-3.5">
-                <h2 className="text-base font-bold">Add Bottle to Cellar</h2>
+                <h2 className="text-base font-bold">{wine ? "Edit Wine" : "Add Bottle to Cellar"}</h2>
                 <button
                     onClick={onClose}
                     disabled={saving}
@@ -258,7 +270,7 @@ export function AddWineModal({
 
             <div className="flex-1 overflow-y-auto p-4 pb-28 space-y-5">
                 {/* Input Mode Switcher */}
-                <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-stone-900 p-1 border border-stone-800">
+                {!wine && <div className="grid grid-cols-2 gap-1.5 rounded-2xl bg-stone-900 p-1 border border-stone-800">
                     <button
                         type="button"
                         onClick={() => setMode("photo")}
@@ -281,7 +293,7 @@ export function AddWineModal({
                         <FileText className="h-4 w-4" />
                         Paste Store Text
                     </button>
-                </div>
+                </div>}
 
                 {/* Hidden File Inputs */}
                 <input
@@ -290,17 +302,44 @@ export function AddWineModal({
                     accept="image/*"
                     capture="environment"
                     className="hidden"
-                    onChange={(e) => handleImagePicked(e.target.files?.[0])}
+                    onChange={(e) => {
+                        handleImagePicked(e.target.files?.[0]);
+                        // Lets the same photo be picked again after an error.
+                        e.target.value = "";
+                    }}
                 />
                 <input
                     ref={galleryInputRef}
                     type="file"
                     accept="image/*"
                     className="hidden"
-                    onChange={(e) => handleImagePicked(e.target.files?.[0])}
+                    onChange={(e) => {
+                        handleImagePicked(e.target.files?.[0]);
+                        // Lets the same photo be picked again after an error.
+                        e.target.value = "";
+                    }}
                 />
 
-                {mode === "photo" ? (
+                {wine ? (
+                    <div className="flex items-center gap-3 rounded-2xl border border-stone-800 bg-stone-900/60 p-2.5">
+                        {imagePreview && (
+                            <img
+                                src={imagePreview}
+                                alt="Bottle"
+                                className="h-16 w-12 rounded-lg object-cover"
+                            />
+                        )}
+                        <button
+                            type="button"
+                            onClick={() => galleryInputRef.current?.click()}
+                            disabled={scanning || saving}
+                            className="flex items-center gap-2 rounded-xl border border-stone-700 px-3.5 py-2.5 text-xs font-semibold text-stone-200 disabled:opacity-50"
+                        >
+                            <ImagePlus className="h-4 w-4" />
+                            {imagePreview ? "Change photo" : "Add photo"}
+                        </button>
+                    </div>
+                ) : mode === "photo" ? (
                     <div className="space-y-3">
                         <div className="grid grid-cols-2 gap-2.5">
                             <button
@@ -366,7 +405,7 @@ export function AddWineModal({
                     </div>
                 )}
 
-                {scanning && (
+                {scanning && !wine && (
                     <div className="flex items-center justify-center gap-2.5 rounded-2xl border border-rose-800/50 bg-rose-950/30 p-4 text-xs font-medium text-rose-200">
                         <Loader2 className="h-4 w-4 animate-spin" />
                         Identifying wine &amp; tasting profile...
@@ -577,6 +616,30 @@ export function AddWineModal({
                             className="mt-1 w-full rounded-xl border border-stone-800 bg-stone-900 p-3 text-sm focus:border-rose-700 focus:outline-none"
                         />
                     </div>
+
+                    <div>
+                        <p className="text-[11px] font-medium text-stone-400">
+                            Your Rating
+                        </p>
+                        <StarRating value={personalRating} onChange={setPersonalRating} />
+                    </div>
+
+                    <div>
+                        <label
+                            htmlFor="personal-notes"
+                            className="text-[11px] font-medium text-stone-400"
+                        >
+                            Your Notes
+                        </label>
+                        <textarea
+                            id="personal-notes"
+                            rows={3}
+                            value={personalNotes}
+                            onChange={(e) => setPersonalNotes(e.target.value)}
+                            placeholder="The sommelier takes these into account"
+                            className="mt-1 w-full rounded-xl border border-stone-800 bg-stone-900 p-3 text-sm placeholder:text-stone-500 focus:border-rose-700 focus:outline-none"
+                        />
+                    </div>
                 </form>
             </div>
 
@@ -588,7 +651,7 @@ export function AddWineModal({
                     disabled={saving || scanning}
                     className="w-full rounded-2xl bg-rose-600 py-3.5 text-sm font-bold text-white shadow-lg shadow-rose-950/50 active:scale-[0.99] disabled:opacity-50"
                 >
-                    {saving ? "Saving to Cellar..." : "Save Bottle"}
+                    {saving ? "Saving..." : wine ? "Save Changes" : "Save Bottle"}
                 </button>
             </div>
         </div>
