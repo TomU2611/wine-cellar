@@ -14,7 +14,6 @@ import { createClient } from "@/lib/supabase/client";
 import type { ScanResult, Wine, WineStyle } from "@/types/wine";
 
 interface AddWineModalProps {
-    open: boolean;
     userId: string;
     onClose: () => void;
     onSaved: (wine: Wine) => void;
@@ -30,7 +29,6 @@ const STYLES: WineStyle[] = [
 ];
 
 export function AddWineModal({
-    open,
     userId,
     onClose,
     onSaved,
@@ -86,8 +84,6 @@ export function AddWineModal({
         background: "",
     });
 
-    if (!open) return null;
-
     const applyScanData = (data: ScanResult) => {
         setForm((prev) => ({
             ...prev,
@@ -105,7 +101,6 @@ export function AddWineModal({
             retail_price_nis: data.retail_price_nis
                 ? String(data.retail_price_nis)
                 : prev.retail_price_nis,
-            vivino_rating: data.vivino_rating ? String(data.vivino_rating) : "",
             serving_temp_c: data.serving_temp_c || "16-17",
             aeration_minutes: String(data.aeration_minutes ?? 0),
             aroma: Array.isArray(data.aroma) ? data.aroma.join(", ") : "",
@@ -253,7 +248,9 @@ export function AddWineModal({
                 <h2 className="text-base font-bold">Add Bottle to Cellar</h2>
                 <button
                     onClick={onClose}
-                    className="rounded-xl p-2 text-stone-400 hover:bg-stone-800"
+                    disabled={saving}
+                    aria-label="Close"
+                    className="rounded-xl p-2 text-stone-400 hover:bg-stone-800 disabled:opacity-40"
                 >
                     <X className="h-5 w-5" />
                 </button>
@@ -372,7 +369,7 @@ export function AddWineModal({
                 {scanning && (
                     <div className="flex items-center justify-center gap-2.5 rounded-2xl border border-rose-800/50 bg-rose-950/30 p-4 text-xs font-medium text-rose-200">
                         <Loader2 className="h-4 w-4 animate-spin" />
-                        Identifying wine, tasting profile &amp; Vivino rating...
+                        Identifying wine &amp; tasting profile...
                     </div>
                 )}
 

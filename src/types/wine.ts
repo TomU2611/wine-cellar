@@ -44,7 +44,6 @@ export interface ScanResult {
   abv: number | null;
   price_paid_nis: number | null;
   retail_price_nis: number | null;
-  vivino_rating: number | null;
   serving_temp_c: string;
   aeration_minutes: number;
   aroma: string[];

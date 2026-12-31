@@ -1,22 +1,51 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI } from "@google/genai";
+import { Type } from "@google/genai";
+import { generateJson } from "@/lib/gemini";
 import { createClient } from "@/lib/supabase/server";
 import type { ScanResult } from "@/types/wine";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+export const maxDuration = 60;
 
-function extractJsonObject(raw: string): ScanResult {
-  const cleaned = raw
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/i, "")
-    .trim();
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start === -1 || end === -1) {
-    throw new Error("Model did not return a JSON object");
-  }
-  return JSON.parse(cleaned.slice(start, end + 1)) as ScanResult;
-}
+const scanSchema = {
+  type: Type.OBJECT,
+  properties: {
+    winery: { type: Type.STRING },
+    cuvee: { type: Type.STRING },
+    vintage: { type: Type.INTEGER, nullable: true },
+    style: {
+      type: Type.STRING,
+      enum: ["Red", "White", "Rosé", "Sparkling", "Orange", "Dessert"],
+    },
+    region: { type: Type.STRING },
+    country: { type: Type.STRING },
+    grapes: { type: Type.ARRAY, items: { type: Type.STRING } },
+    abv: { type: Type.NUMBER, nullable: true },
+    price_paid_nis: { type: Type.NUMBER, nullable: true },
+    retail_price_nis: { type: Type.NUMBER, nullable: true },
+    serving_temp_c: { type: Type.STRING },
+    aeration_minutes: { type: Type.INTEGER },
+    aroma: { type: Type.ARRAY, items: { type: Type.STRING } },
+    palate: { type: Type.ARRAY, items: { type: Type.STRING } },
+    background: { type: Type.STRING },
+  },
+  required: [
+    "winery",
+    "cuvee",
+    "vintage",
+    "style",
+    "region",
+    "country",
+    "grapes",
+    "abv",
+    "price_paid_nis",
+    "retail_price_nis",
+    "serving_temp_c",
+    "aeration_minutes",
+    "aroma",
+    "palate",
+    "background",
+  ],
+};
 
 export async function POST(request: Request) {
   try {
@@ -45,30 +74,22 @@ export async function POST(request: Request) {
 
     const prompt = `You are a Master Sommelier and wine data parser.
 Analyze the provided wine bottle image OR online store listing text (which may be in Hebrew or English, including Israeli wines).
-Use Google Search to verify the exact wine details and find its real Vivino community rating (on a 1.0–5.0 scale). If no reliable Vivino score is found, set "vivino_rating" to null—never guess or fabricate a score.
+Read winery, cuvee, vintage, ABV and prices only from the image or text. If one is not visible, use null (or an empty string for winery and cuvee)—never guess.
+For style, region, country, grapes, serving advice, tasting notes and background, you may also use your knowledge of the wine, winery and grape. Leave out anything you are not confident about.
 
 All output text MUST be written in clear, natural English.
 If store text includes Israeli prices in NIS (₪), extract "price_paid_nis" (the discounted/sale price) and "retail_price_nis" (the shelf/original price); otherwise set them to null.
 
-Return ONLY a valid JSON object (no markdown fences, no commentary) matching this exact schema:
-{
-  "winery": "Producer / Winery name in English",
-  "cuvee": "Wine name / Cuvée / Varietal label in English",
-  "vintage": 2022,
-  "style": "Red | White | Rosé | Sparkling | Orange | Dessert",
-  "region": "Appellation / Sub-region (e.g., Judean Hills, Upper Galilee, Douro DOC)",
-  "country": "Country in English",
-  "grapes": ["Grape 1", "Grape 2"],
-  "abv": 13.5,
-  "price_paid_nis": null,
-  "retail_price_nis": null,
-  "vivino_rating": 4.1,
-  "serving_temp_c": "16-17",
-  "aeration_minutes": 30,
-  "aroma": ["note 1", "note 2", "note 3", "note 4"],
-  "palate": ["body/acidity/tannin/flavor descriptor 1", "descriptor 2", "descriptor 3"],
-  "background": "Concise 2-3 sentence summary of the winery, terroir, and winemaking style."
-}`;
+Field formats:
+- winery: producer name in English
+- cuvee: wine name, cuvée or varietal label in English
+- region: appellation or sub-region (e.g., Judean Hills, Upper Galilee, Douro DOC)
+- abv: percentage as a number (e.g., 13.5)
+- serving_temp_c: Celsius range without a unit (e.g., "16-17")
+- aeration_minutes: 0 if no decanting is needed
+- aroma: about 4 short notes
+- palate: about 3 short descriptors of body, acidity, tannin and flavor
+- background: concise 2-3 sentence summary of the winery, terroir and winemaking style`;
 
     const contents: Array<
       string | { inlineData: { data: string; mimeType: string } }
@@ -87,20 +108,14 @@ Return ONLY a valid JSON object (no markdown fences, no commentary) matching thi
       contents.push(`Store / Bottle Text:\n${rawText.trim()}`);
     }
 
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    const parsed = await generateJson<ScanResult>({
       contents,
       config: {
-        tools: [{ googleSearch: {} }],
         temperature: 0.2,
+        responseSchema: scanSchema,
       },
     });
 
-    if (!response.text) {
-      throw new Error("Empty response from Gemini");
-    }
-
-    const parsed = extractJsonObject(response.text);
     return NextResponse.json({ data: parsed });
   } catch (error) {
     console.error("Scan error:", error);

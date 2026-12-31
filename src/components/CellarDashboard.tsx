@@ -203,12 +203,14 @@ export function CellarDashboard({
         </div>
       </div>
 
-      <AddWineModal
-        open={addOpen}
-        userId={userId}
-        onClose={() => setAddOpen(false)}
-        onSaved={(newWine) => setWines((prev) => [newWine, ...prev])}
-      />
+      {/* Mounted only while open so every bottle starts with a blank form */}
+      {addOpen && (
+        <AddWineModal
+          userId={userId}
+          onClose={() => setAddOpen(false)}
+          onSaved={(newWine) => setWines((prev) => [newWine, ...prev])}
+        />
+      )}
 
       <SommelierDrawer
         open={sommelierOpen}

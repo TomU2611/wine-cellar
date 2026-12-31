@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
-import { GoogleGenAI, Type } from "@google/genai";
+import { Type } from "@google/genai";
+import { generateJson } from "@/lib/gemini";
 import { createClient } from "@/lib/supabase/server";
 import type { SommelierResponse, Wine } from "@/types/wine";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY! });
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   try {
@@ -81,12 +82,10 @@ Rules:
 6. If zero bottles fit well, still pick the closest option or explain clearly in "fallback_advice".
 7. Respond strictly in English.`;
 
-    const response = await ai.models.generateContent({
-      model: process.env.GEMINI_MODEL || "gemini-3.8-flash",
+    const parsed = await generateJson<SommelierResponse>({
       contents: prompt,
       config: {
         temperature: 0.3,
-        responseMimeType: "application/json",
         responseSchema: {
           type: Type.OBJECT,
           properties: {
@@ -130,11 +129,6 @@ Rules:
       },
     });
 
-    if (!response.text) {
-      throw new Error("Empty response from sommelier");
-    }
-
-    const parsed = JSON.parse(response.text) as SommelierResponse;
     return NextResponse.json({ data: parsed });
   } catch (error) {
     console.error("Sommelier error:", error);

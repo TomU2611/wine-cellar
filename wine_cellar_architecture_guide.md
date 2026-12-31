@@ -22,7 +22,7 @@
 | **Auth** | `@supabase/ssr@^0.12.7`, `@supabase/supabase-js@^2.120.1` | Google OAuth 2.0 PKCE flow with HTTP-only session cookies |
 | **Database** | Supabase PostgreSQL | Relational storage (`wines`, `tasting_logs`) + Row-Level Security (RLS) |
 | **Object Storage** | Supabase Storage (`bottle-photos` public bucket) | S3-compatible bucket storing client-compressed JPEG bottle thumbnails |
-| **AI / Vision / Search** | `@google/genai@^3.12.0` (`gemini-3.8-flash`) | Multimodal label OCR, store-text parsing, Google Search Vivino grounding, and structured sommelier pairing |
+| **AI / Vision** | `@google/genai@^3.12.0` (`gemini-3.8-flash`) | Multimodal label OCR, store-text parsing, and structured sommelier pairing |
 | **CI/CD & Hosting** | GitHub (`master` branch) -> Vercel | Automatic builds and serverless function deployment on `git push` |
 | **Keep-Alive** | `cron-job.org` -> `/api/health` | External HTTP ping every 5 days to prevent Supabase's 7-day free-tier auto-pause |
 
@@ -31,7 +31,7 @@
 ```text
 wine-cellar/
 ├── .vscode/
-│   ├── extensions.json             # Recommended VS Code extensions (Tailwind, ESLint, Prettier, Gemini Code Assist)
+│   ├── extensions.json             # Recommended VS Code extensions (Claude Code, Tailwind, ESLint, Prettier, Error Lens)
 │   └── settings.json               # Format-on-save & Tailwind class regex
 ├── public/
 │   └── icon.svg                    # Vector PWA app icon
@@ -41,8 +41,8 @@ wine-cellar/
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── health/route.ts     # Cron keep-alive endpoint (uses SUPABASE_SERVICE_ROLE_KEY)
-│   │   │   ├── scan/route.ts       # Multimodal label/text ingestion + Google Search Vivino lookup
-│   │   │   └── sommelier/route.ts  # Full-cellar pairing engine (NOTE: currently spelled `somelier` in repo)
+│   │   │   ├── scan/route.ts       # Multimodal label/text ingestion
+│   │   │   └── sommelier/route.ts  # Full-cellar pairing engine
 │   │   ├── auth/
 │   │   │   └── callback/route.ts   # OAuth PKCE code-for-session exchange
 │   │   ├── login/
@@ -92,9 +92,9 @@ wine-cellar/
    * Uses `createImageBitmap` + `<canvas>` to resize the longest edge to `1024px` and encode as `image/jpeg` at `0.82` quality (~120–180 KB).
    * Produces both a `base64` string (for Gemini Vision) and a `Blob` (for Supabase Storage).
 3. **AI Extraction (`POST /api/scan` in `src/app/api/scan/route.ts`):**
-   * Sends the image `inlineData` and/or `rawText` to `gemini-3.8-flash` (`temperature: 0.2`) with `tools: [{ googleSearch: {} }]` enabled.
-   * Instructs Gemini to parse winery, cuvée, vintage, style, region, country, grapes, ABV, NIS prices (`price_paid_nis` vs `retail_price_nis`), aroma, palate, serving cues, winery background, and look up the real **Vivino community rating** via Google Search (returning `null` rather than hallucinating if unavailable).
-   * *Implementation Note:* Because Gemini API does not allow combining `responseMimeType: "application/json"` with `googleSearch` grounding in the same request, `/api/scan` enforces JSON via prompt instructions and strips markdown fences safely via `extractJsonObject()`.
+   * Sends the image `inlineData` and/or `rawText` to `gemini-3.8-flash` (`temperature: 0.2`) and a strict `responseSchema`.
+   * Instructs Gemini to parse winery, cuvée, vintage, style, region, country, grapes, ABV, NIS prices (`price_paid_nis` vs `retail_price_nis`), aroma, palate, serving cues, and winery background. The **Vivino rating** is typed in by the user, not returned by the scan.
+   * *Implementation Note:* Google Search grounding is deliberately not used because the Gemini API free tier does not include it.
 4. **User Review & Persistence:**
    * Results populate the editable form in `AddWineModal.tsx` so the user can adjust price paid, quantity, or any field before saving.
    * On submit, the compressed JPEG is uploaded directly from the client to `bottle-photos/${userId}/${crypto.randomUUID()}.jpg` and the row is inserted into `public.wines`.
@@ -158,9 +158,9 @@ HEALTH_CHECK_SECRET=<random-secret-string>
 
 ## 7. Known Repo Issues & Operational Rules for Future AI Edits
 
-1. **Active Bug in Snapshot (`somelier` vs `sommelier`):** In the current repository snapshot, the route file is located at `src/app/api/somelier/route.ts` (one `m`), whereas `src/components/SommelierDrawer.tsx` fetches `POST /api/sommelier` (two `m`s). Rename the directory to `src/app/api/sommelier/route.ts` so pairing requests do not 404.
+1. **Route Spelling:** The pairing endpoint is `/api/sommelier` (two `m`s); the folder name must match what `src/components/SommelierDrawer.tsx` fetches.
 2. **Always Use `<img>`, Never `next/image`:** `next.config.ts` sets `images: { unoptimized: true }`. Keep using standard HTML `<img>` elements (`WineCard.tsx`, `SommelierDrawer.tsx`, `AddWineModal.tsx`) for Supabase Storage URLs so Vercel's Hobby image optimization quota is never triggered.
-3. **Never Combine `responseSchema` with `googleSearch` in `/api/scan`:** The Gemini API rejects requests that enable both JSON schema enforcement and Search grounding simultaneously. Keep `/api/scan` using prompt-guided JSON + `extractJsonObject()`, while `/api/sommelier` (which does not use Search) uses strict `responseSchema`.
+3. **No `googleSearch` Tool:** Search grounding requires a paid Gemini tier. Both `/api/scan` and `/api/sommelier` use strict `responseSchema` output without it.
 4. **Database Keep-Alive & Postgres Grants:** `src/app/api/health/route.ts` uses `SUPABASE_SERVICE_ROLE_KEY` (Legacy `service_role` JWT) to query `SELECT id FROM wines LIMIT 1`. `cron-job.org` hits `GET /api/health?secret=<HEALTH_CHECK_SECRET>` every 5 days so Supabase never pauses the database.
 5. **Next.js 16 Middleware Notice:** `next@16.5.3` logs a non-fatal deprecation warning suggesting `proxy.ts` instead of `middleware.ts`. `src/middleware.ts` works properly on Vercel, though it can be migrated to `src/proxy.ts` if desired.
 6. **Deployment Branch:** Vercel is connected to the **`master`** branch (`git push origin master` triggers production builds). Any edits to Vercel Environment Variables require a manual **Redeploy** in Vercel to take effect.
